@@ -416,7 +416,7 @@ jobs:
   publish:
     name: Publish Release
     needs: [desktop, android, ios]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    if: always() && needs.android.result == 'success' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -426,6 +426,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: macos-universal-dmg
           path: ${{ runner.temp }}/artifacts/macos
@@ -438,6 +439,7 @@ jobs:
           name: android-universal-release
           path: ${{ runner.temp }}/artifacts/android
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: ios-unsigned-ipa
           path: ${{ runner.temp }}/artifacts/ios
@@ -452,16 +454,16 @@ jobs:
           android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f | head -n 1)
           ios_ipa=$(find "$RUNNER_TEMP/artifacts/ios" -name '*.ipa' -type f | head -n 1)
 
-          if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ] || [ -z "$win_exe" ] || [ -z "$android_apk" ] || [ -z "$ios_ipa" ]; then
+          if [ -z "$win_exe" ] || [ -z "$android_apk" ]; then
             echo "Missing required build artifact(s)" >&2
             exit 1
           fi
 
-          cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"
-          cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"
+          if [ -n "$mac_tar" ]; then cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"; fi
+          if [ -n "$mac_dmg" ]; then cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"; fi
           cp "$win_exe" "$pub_dir/account-manager-windows-x64-setup.exe"
           cp "$android_apk" "$pub_dir/account-manager-android-universal-release.apk"
-          cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"
+          if [ -n "$ios_ipa" ]; then cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"; fi
 
           if [ ! -f browser-extension/manifest.json ]; then
             echo "Missing browser-extension/manifest.json" >&2
@@ -479,14 +481,20 @@ jobs:
             tag="v${version}"
           fi
 
-          mac_sha=$(sha256sum "$pub_dir/account-manager-macos-universal.app.tar.gz" | awk '{print $1}')
-          mac_size=$(stat -c%s "$pub_dir/account-manager-macos-universal.app.tar.gz")
+          mac_sha=""; mac_size=0
+          if [ -f "$pub_dir/account-manager-macos-universal.app.tar.gz" ]; then
+            mac_sha=$(sha256sum "$pub_dir/account-manager-macos-universal.app.tar.gz" | awk '{print $1}')
+            mac_size=$(stat -c%s "$pub_dir/account-manager-macos-universal.app.tar.gz")
+          fi
           win_sha=$(sha256sum "$pub_dir/account-manager-windows-x64-setup.exe" | awk '{print $1}')
           win_size=$(stat -c%s "$pub_dir/account-manager-windows-x64-setup.exe")
           apk_sha=$(sha256sum "$pub_dir/account-manager-android-universal-release.apk" | awk '{print $1}')
           apk_size=$(stat -c%s "$pub_dir/account-manager-android-universal-release.apk")
-          ipa_sha=$(sha256sum "$pub_dir/account-manager-ios-unsigned.ipa" | awk '{print $1}')
-          ipa_size=$(stat -c%s "$pub_dir/account-manager-ios-unsigned.ipa")
+          ipa_sha=""; ipa_size=0
+          if [ -f "$pub_dir/account-manager-ios-unsigned.ipa" ]; then
+            ipa_sha=$(sha256sum "$pub_dir/account-manager-ios-unsigned.ipa" | awk '{print $1}')
+            ipa_size=$(stat -c%s "$pub_dir/account-manager-ios-unsigned.ipa")
+          fi
 
           base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
           pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -556,11 +564,8 @@ jobs:
         run: |
           pub_dir="$RUNNER_TEMP/publish"
           files=(
-            "$pub_dir/account-manager-macos-universal.app.tar.gz"
-            "$pub_dir/account-manager-macos-universal.dmg"
             "$pub_dir/account-manager-windows-x64-setup.exe"
             "$pub_dir/account-manager-android-universal-release.apk"
-            "$pub_dir/account-manager-ios-unsigned.ipa"
             "$pub_dir/account-manager-browser-extension.zip"
             "$pub_dir/latest.json"
           )
